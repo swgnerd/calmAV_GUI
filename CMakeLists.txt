@@ -16,15 +16,19 @@ add_library(inspector_core STATIC
     src/updates/DatabaseManager.cpp src/updates/DatabaseManager.h
 )
 target_include_directories(inspector_core PUBLIC src src/scan src/updates)
-target_link_libraries(inspector_core PUBLIC Qt6::Core)
+target_link_libraries(inspector_core PUBLIC Qt6::Core PRIVATE Qt6::Gui)
 
 qt_add_executable(inspect WIN32 src/main.cpp)
-set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+set(inspector_qml qml/Main.qml qml/ClamLogo.qml qml/ScanDetails.qml)
+foreach(file IN LISTS inspector_qml)
+    get_filename_component(name "${file}" NAME)
+    set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
+endforeach()
 qt_add_qml_module(inspect
     URI FileInspector
     VERSION 1.0
     RESOURCE_PREFIX "/qt/qml"
-    QML_FILES qml/Main.qml
+    QML_FILES ${inspector_qml}
 )
 target_link_libraries(inspect PRIVATE inspector_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 
@@ -52,7 +56,7 @@ if(BUILD_TESTING)
     qt_add_executable(scan_smoke tests/ScanSmoke.cpp)
     set_target_properties(scan_smoke PROPERTIES WIN32_EXECUTABLE FALSE)
     qt_add_resources(scan_smoke test_ui
-        PREFIX "/qt/qml/FileInspector" BASE qml FILES qml/Main.qml)
+        PREFIX "/qt/qml/FileInspector" BASE qml FILES ${inspector_qml})
     target_link_libraries(scan_smoke PRIVATE inspector_core Qt6::Gui Qt6::Qml
         Qt6::Quick Qt6::QuickControls2 Qt6::Test)
     add_test(NAME scan_smoke COMMAND scan_smoke)
