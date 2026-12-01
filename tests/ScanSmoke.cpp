@@ -1,12 +1,16 @@
 #include "scan/ScanController.h"
 #include "updates/DatabaseManager.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -82,9 +86,13 @@ private slots:
     void init();
     void cleanup();
     void chooseAndDismiss();
+    void homeControls();
+    void pasteFile_data();
+    void pasteFile();
+    void dropFile();
     void scanFromDialog_data();
     void scanFromDialog();
-    void proShowsLiveOutput();
+    void fullShowsLiveOutput();
     void waitingForDatabase_data();
     void waitingForDatabase();
     void databaseSelectionDuringUpdate_data();
@@ -104,11 +112,22 @@ private:
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_window = nullptr;
     QQuickItem *m_choose = nullptr;
+    QQuickItem *m_logo = nullptr;
+    QRectF m_initialLogoRect;
+    QQuickItem *m_full = nullptr;
+    QQuickItem *m_report = nullptr;
+    QQuickItem *m_terminal = nullptr;
     QObject *m_dialog = nullptr;
-    QObject *m_verdict = nullptr;
+    QQuickItem *m_verdict = nullptr;
 };
 
 namespace {
+
+void clickItem(QQuickItem *item)
+{
+    const QPoint center = item->mapToScene(item->boundingRect().center()).toPoint();
+    QTest::mouseClick(item->window(), Qt::LeftButton, Qt::NoModifier, center);
+}
 
 bool writeFile(const QString &path, const QByteArray &contents)
 {
@@ -161,7 +180,7 @@ void ScanSmoke::init()
     if (QByteArray(QTest::currentTestFunction()) == "databaseSelectionDuringUpdate")
         return; // These rows construct an isolated manager and exercise its production selection path.
     QVERIFY(qputenv("INSPECT_CLAM_DB", QFile::encodeName(m_fixtureDatabase)));
-    if (QByteArray(QTest::currentTestFunction()) == "proShowsLiveOutput") {
+    if (QByteArray(QTest::currentTestFunction()) == "fullShowsLiveOutput") {
         const auto restoreEngine = restoreEnvironmentOnExit("INSPECT_CLAMSCAN");
         QVERIFY(qputenv("INSPECT_CLAMSCAN", QFile::encodeName(QCoreApplication::applicationFilePath())));
         m_scanner = std::make_unique<ScanController>();
@@ -178,11 +197,18 @@ void ScanSmoke::init()
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);
     m_choose = m_window->findChild<QQuickItem *>(QStringLiteral("chooseFileButton"));
+    m_logo = m_window->findChild<QQuickItem *>(QStringLiteral("brandLogo"));
+    m_full = m_window->findChild<QQuickItem *>(QStringLiteral("fullButton"));
+    m_report = m_window->findChild<QQuickItem *>(QStringLiteral("reportPane"));
+    m_terminal = m_window->findChild<QQuickItem *>(QStringLiteral("proTerminal"));
     m_dialog = m_window->findChild<QObject *>(QStringLiteral("fileDialog"));
-    m_verdict = m_window->findChild<QObject *>(QStringLiteral("verdictLabel"));
-    QVERIFY(m_choose && m_dialog && m_verdict);
+    m_verdict = m_window->findChild<QQuickItem *>(QStringLiteral("verdictLabel"));
+    QVERIFY(m_choose && m_logo && m_full && m_report && m_terminal && m_dialog && m_verdict);
     m_database->start();
     QTRY_VERIFY(m_window->isExposed());
+    QVERIFY(m_logo->isVisible());
+    m_initialLogoRect = m_logo->mapRectToScene(m_logo->boundingRect());
+    QVERIFY(!m_initialLogoRect.isEmpty());
 }
 
 void ScanSmoke::cleanup()
@@ -200,8 +226,7 @@ void ScanSmoke::openDialog()
 {
     QVERIFY(m_choose->isEnabled());
     QVERIFY(m_dialog->setProperty("currentFolder", QUrl::fromLocalFile(m_temp.path())));
-    const QPoint click = m_choose->mapToScene(m_choose->boundingRect().center()).toPoint();
-    QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, click);
+    clickItem(m_choose);
     QTRY_VERIFY2(m_dialog->property("visible").toBool(), "File picker button did not open the dialog");
 }
 
@@ -214,6 +239,105 @@ void ScanSmoke::chooseAndDismiss()
     QTRY_VERIFY(!m_dialog->property("visible").toBool());
     QCOMPARE(m_scanner->phase(), QStringLiteral("idle"));
     QVERIFY(m_scanner->filePath().isEmpty());
+}
+
+void ScanSmoke::homeControls()
+{
+    auto *about = m_window->findChild<QQuickItem *>(QStringLiteral("aboutButton"));
+    auto *popup = m_window->findChild<QObject *>(QStringLiteral("aboutDialog"));
+    QVERIFY(about && popup);
+    QVERIFY(!popup->property("visible").toBool());
+    clickItem(about);
+    QTRY_VERIFY(popup->property("visible").toBool());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!popup->property("visible").toBool());
+
+    const auto initialMode = m_window->visibility();
+    QVERIFY(initialMode != QWindow::FullScreen);
+    QVERIFY(!m_window->property("fullMode").toBool());
+    QVERIFY(!m_report->isVisible());
+    clickItem(m_full);
+    QTRY_VERIFY(m_window->property("fullMode").toBool());
+    QCOMPARE(m_window->visibility(), initialMode);
+    QTRY_VERIFY(m_terminal->isVisible());
+    QCOMPARE(m_logo->mapRectToScene(m_logo->boundingRect()), m_initialLogoRect);
+    QVERIFY(m_choose->isVisible());
+    QCOMPARE(m_scanner->phase(), QStringLiteral("idle"));
+    QVERIFY(m_scanner->verdict().isEmpty());
+
+    QTest::keyClick(m_window, Qt::Key_F11);
+    QTRY_COMPARE(m_window->visibility(), QWindow::FullScreen);
+    QCOMPARE(m_logo->size(), m_initialLogoRect.size());
+    QVERIFY(m_window->property("fullMode").toBool());
+    clickItem(m_full);
+    QTRY_VERIFY(!m_window->property("fullMode").toBool());
+    QCOMPARE(m_window->visibility(), QWindow::FullScreen);
+    QVERIFY(!m_terminal->isVisible());
+    QVERIFY(!m_report->isVisible());
+    QTest::keyClick(m_window, Qt::Key_F11);
+    QTRY_COMPARE(m_window->visibility(), initialMode);
+    QVERIFY(!m_window->property("fullMode").toBool());
+    QVERIFY(m_choose->isVisible());
+    QCOMPARE(m_scanner->phase(), QStringLiteral("idle"));
+
+    m_window->resize(m_window->minimumSize());
+    const QRectF compactBounds(QPointF(0, 0), QSizeF(m_window->minimumSize()));
+    QTRY_COMPARE(m_window->contentItem()->size(), compactBounds.size());
+    QTRY_COMPARE(m_logo->mapToScene(m_logo->boundingRect().center()).x(), compactBounds.center().x());
+    QTRY_VERIFY(compactBounds.contains(m_full->mapToScene(m_full->boundingRect().center())));
+    QCOMPARE(m_logo->size(), m_initialLogoRect.size());
+    const QRectF compactLogo = m_logo->mapRectToScene(m_logo->boundingRect());
+    clickItem(m_full);
+    QTRY_VERIFY(m_terminal->isVisible());
+    QCOMPARE(m_logo->mapRectToScene(m_logo->boundingRect()), compactLogo);
+}
+
+void ScanSmoke::pasteFile_data()
+{
+    QTest::addColumn<bool>("asUrl");
+    QTest::newRow("quoted-path-with-spaces") << false;
+    QTest::newRow("copied-file-url") << true;
+}
+
+void ScanSmoke::pasteFile()
+{
+    if (QGuiApplication::platformName() != QStringLiteral("offscreen"))
+        QSKIP("Clipboard input is tested only with the isolated offscreen clipboard");
+    QFETCH(bool, asUrl);
+    auto *clipboard = QGuiApplication::clipboard();
+    auto *mime = new QMimeData;
+    if (asUrl)
+        mime->setUrls({QUrl::fromLocalFile(m_cleanFile)});
+    else
+        mime->setText(QLatin1Char('"') + QDir::toNativeSeparators(m_cleanFile) + QLatin1Char('"'));
+    clipboard->setMimeData(mime);
+    const auto clear = qScopeGuard([clipboard] { clipboard->clear(); });
+
+    QTest::keyClick(m_window, Qt::Key_V, Qt::ControlModifier);
+    QTRY_COMPARE(QDir::fromNativeSeparators(m_scanner->filePath()), m_cleanFile);
+    QTRY_VERIFY(m_report->isVisible());
+    QVERIFY(m_choose->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!m_scanner->busy(), 45000);
+}
+
+void ScanSmoke::dropFile()
+{
+    const QPoint point = m_choose->mapToScene(m_choose->boundingRect().center()).toPoint();
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(m_cleanFile)});
+    QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_window, &enter);
+    QVERIFY(enter.isAccepted());
+    QDragMoveEvent move(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_window, &move);
+    QVERIFY(move.isAccepted());
+    QDropEvent drop(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_window, &drop);
+    QVERIFY(drop.isAccepted());
+    QTRY_COMPARE(QDir::fromNativeSeparators(m_scanner->filePath()), m_cleanFile);
+    QTRY_VERIFY(m_report->isVisible());
+    QVERIFY(m_choose->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!m_scanner->busy(), 45000);
 }
 
 void ScanSmoke::scanFromDialog_data()
@@ -234,6 +358,7 @@ void ScanSmoke::scanFromDialog()
     QFETCH(QString, expectedVerdict);
     QFETCH(bool, hasMarker);
 
+    const qreal initialButtonY = m_choose->mapToScene(m_choose->boundingRect().center()).y();
     const QUrl selection = QUrl::fromLocalFile(path);
     // The platform dialog consumes this initial selection when it opens. accept()
     // reads the final selection back from its platform helper.
@@ -247,6 +372,10 @@ void ScanSmoke::scanFromDialog()
     QVERIFY(QMetaObject::invokeMethod(m_dialog, "accept"));
     QCOMPARE(accepted.count(), 1);
     QCOMPARE(QDir::fromNativeSeparators(m_scanner->filePath()), path);
+    QTRY_VERIFY(m_report->isVisible());
+    QVERIFY(m_choose->isVisible());
+    QVERIFY(!m_terminal->isVisible());
+    QTRY_VERIFY(m_choose->mapToScene(m_choose->boundingRect().center()).y() > initialButtonY);
 
     QTRY_VERIFY_WITH_TIMEOUT(!m_scanner->busy(), 45000);
     QVERIFY2(m_scanner->verdict() == expectedVerdict,
@@ -254,10 +383,22 @@ void ScanSmoke::scanFromDialog()
                         + QLatin1Char('\n') + m_scanner->technicalLog()));
     QCOMPARE(m_scanner->phase(), QStringLiteral("finished"));
     QCOMPARE(m_scanner->details().contains(QStringLiteral("FileInspectorSmoke")), hasMarker);
+    QTRY_VERIFY(m_verdict->isVisible());
+    QVERIFY(m_logo->isVisible());
+    QCOMPARE(m_logo->mapRectToScene(m_logo->boundingRect()), m_initialLogoRect);
     QTRY_COMPARE(m_verdict->property("text").toString(), expectedVerdict);
+    QVERIFY(!m_terminal->isVisible());
+
+    openDialog();
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY(QMetaObject::invokeMethod(m_dialog, "reject"));
+    QTRY_VERIFY(!m_dialog->property("visible").toBool());
+    QVERIFY(m_verdict->isVisible());
+    QCOMPARE(m_verdict->property("text").toString(), expectedVerdict);
 }
 
-void ScanSmoke::proShowsLiveOutput()
+void ScanSmoke::fullShowsLiveOutput()
 {
     QTemporaryDir gates(m_temp.filePath(QStringLiteral("pro-XXXXXX")));
     QVERIFY(gates.isValid());
@@ -266,36 +407,40 @@ void ScanSmoke::proShowsLiveOutput()
     QVERIFY(qputenv(fixtureGateEnv, QFile::encodeName(firstGate)));
     QVERIFY2(m_database->ready(), qPrintable(m_database->status()));
 
-    auto *toggle = m_window->findChild<QQuickItem *>(QStringLiteral("proToggle"));
-    QVERIFY(toggle);
-    const auto clickToggle = [&] {
-        const QPoint point = toggle->mapToScene(toggle->boundingRect().center()).toPoint();
-        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, point);
-    };
-    const auto terminalVisible = [&] {
-        const auto *panel = m_window->findChild<QQuickItem *>(QStringLiteral("proTerminal"));
-        return panel && panel->isVisible();
-    };
     const auto visibleTerminalContains = [&](const QString &line) {
         const auto *output = m_window->findChild<QQuickItem *>(QStringLiteral("terminalOutput"));
         return output && output->isVisible() && output->property("text").toString().contains(line);
     };
 
-    QVERIFY(!terminalVisible());
+    clickItem(m_full);
+    QTRY_VERIFY(m_window->property("fullMode").toBool());
+    QTRY_VERIFY(m_terminal->isVisible());
+    QVERIFY(m_choose->isVisible());
+    QCOMPARE(m_scanner->phase(), QStringLiteral("idle"));
+    QVERIFY(m_scanner->verdict().isEmpty());
     QSignalSpy changes(m_scanner.get(), &ScanController::terminalChanged);
     QVERIFY(changes.isValid());
-    m_scanner->scanFile(QUrl::fromLocalFile(m_cleanFile));
+    const QUrl selection = QUrl::fromLocalFile(m_cleanFile);
+    QVERIFY(m_dialog->setProperty("selectedFile", selection));
+    openDialog();
+    if (QTest::currentTestFailed())
+        return;
+    QTRY_COMPARE(m_dialog->property("selectedFile").toUrl(), selection);
+    QVERIFY(QMetaObject::invokeMethod(m_dialog, "accept"));
+    QTRY_VERIFY(m_report->isVisible());
+    QTRY_VERIFY(m_terminal->isVisible());
     QTRY_VERIFY(m_scanner->terminalText().contains(QStringLiteral("PRO-STDOUT first")));
     QVERIFY(!changes.isEmpty());
     QCOMPARE(m_scanner->phase(), QStringLiteral("scanning"));
 
-    clickToggle();
-    QTRY_VERIFY(terminalVisible());
     QTRY_VERIFY(visibleTerminalContains(QStringLiteral("PRO-STDOUT first")));
     QTRY_VERIFY(visibleTerminalContains(QStringLiteral("PRO-STDERR first")));
-    clickToggle();
-    QTRY_VERIFY(!terminalVisible());
-    clickToggle();
+    QVERIFY(m_logo->isVisible());
+    QCOMPARE(m_logo->mapRectToScene(m_logo->boundingRect()), m_initialLogoRect);
+    clickItem(m_full);
+    QTRY_VERIFY(!m_terminal->isVisible());
+    QVERIFY(m_report->isVisible());
+    clickItem(m_full);
     QTRY_VERIFY(visibleTerminalContains(QStringLiteral("PRO-STDOUT first")));
     QCOMPARE(m_scanner->phase(), QStringLiteral("scanning"));
     QVERIFY(!visibleTerminalContains(QStringLiteral("fixture: OK")));
@@ -303,6 +448,11 @@ void ScanSmoke::proShowsLiveOutput()
     QVERIFY(writeFile(firstGate, "finish"));
     QTRY_COMPARE(m_scanner->phase(), QStringLiteral("finished"));
     QCOMPARE(m_scanner->resultKind(), QStringLiteral("clean"));
+    QTRY_VERIFY(visibleTerminalContains(QStringLiteral("fixture: OK")));
+    clickItem(m_full);
+    QTRY_VERIFY(!m_terminal->isVisible());
+    QVERIFY(m_verdict->isVisible());
+    clickItem(m_full);
     QTRY_VERIFY(visibleTerminalContains(QStringLiteral("fixture: OK")));
     QFile starts(firstGate + QStringLiteral(".starts"));
     QVERIFY(starts.open(QIODevice::ReadOnly));

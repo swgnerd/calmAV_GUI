@@ -1,9 +1,12 @@
 #include "ScanController.h"
 #include "../updates/DatabaseManager.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -228,6 +231,36 @@ void ScanController::setDatabaseManager(DatabaseManager *manager)
         });
         connect(manager, &QObject::destroyed, this, [this] { m_database = nullptr; });
     }
+}
+
+bool ScanController::scanClipboardFile()
+{
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    if (busy() || !data)
+        return false;
+
+    QUrl url;
+    if (data->hasUrls()) {
+        const QList<QUrl> urls = data->urls();
+        if (urls.size() != 1)
+            return false;
+        url = urls.first();
+    } else {
+        QString path = data->text().trimmed();
+        if (path.size() >= 2 && path.startsWith(QLatin1Char('"')) && path.endsWith(QLatin1Char('"')))
+            path = path.mid(1, path.size() - 2);
+        if (path.isEmpty() || path.contains(QLatin1Char('\n')) || path.contains(QLatin1Char('\r')))
+            return false;
+        if (path.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive))
+            url = QUrl(path);
+        else if (QDir::isAbsolutePath(QDir::fromNativeSeparators(path)))
+            url = QUrl::fromLocalFile(path);
+    }
+
+    if (!url.isLocalFile())
+        return false;
+    scanFile(url);
+    return true;
 }
 
 void ScanController::scanFile(const QUrl &url)

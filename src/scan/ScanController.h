@@ -40,6 +40,7 @@ public:
     void setDatabaseManager(DatabaseManager *manager);
 
     Q_INVOKABLE void scanFile(const QUrl &url);
+    Q_INVOKABLE bool scanClipboardFile();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void rescan();
 

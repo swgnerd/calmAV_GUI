@@ -3,57 +3,74 @@ import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 
 ApplicationWindow {
     id: window
 
-    width: 760
+    width: 580
     height: 560
-    minimumWidth: 420
-    minimumHeight: 360
+    minimumWidth: 380
+    minimumHeight: 395
     visible: true
-    title: "Инспектор файлов · ClamAV"
-    color: "#f4f6f5"
+    title: "File Inspector · ClamAV"
+    color: palette.window
+    font.family: Qt.platform.os === "windows" ? "Segoe UI" : "sans-serif"
+    palette.window: "#111111"
+    palette.windowText: "#f4f4f4"
+    palette.text: "#f4f4f4"
+    palette.highlight: "#dddddd"
+    palette.highlightedText: "#101010"
+    palette.button: "#252525"
+    palette.buttonText: "#eeeeee"
 
-    readonly property color ink: "#162723"
-    readonly property color muted: "#4b5e56"
-    readonly property color borderColor: "#c5d0ca"
-    readonly property color accent: "#176348"
-    readonly property color errorColor: "#982f35"
+    readonly property string mono: Qt.platform.os === "windows" ? "Consolas" : "monospace"
+    readonly property bool fullMode: fullButton.checked
+    readonly property bool hasPanel: fullMode || scanner.phase !== "idle"
+    readonly property bool compact: height < 500 || width < 450
+    readonly property bool canOpen: !scanner.busy && !fileDialog.visible && !about.visible
+    property string inputMessage: ""
+    property int previousVisibility: Window.Windowed
 
-    component ActionButton: Basic.Button {
+    function toggleFullScreen() {
+        if (visibility === Window.FullScreen) {
+            visibility = previousVisibility
+        } else {
+            previousVisibility = visibility === Window.Maximized ? Window.Maximized : Window.Windowed
+            showFullScreen()
+        }
+    }
+
+    function pasteFile() {
+        inputMessage = scanner.scanClipboardFile() ? "" : "Скопируйте один файл или полный путь к нему."
+    }
+
+    Connections {
+        target: scanner
+        function onStateChanged() { window.inputMessage = "" }
+    }
+
+    component TextButton: Basic.Button {
         id: action
-
-        property bool primary: false
-        leftPadding: 17
-        rightPadding: 17
-        topPadding: 10
-        bottomPadding: 10
-        implicitHeight: 40
+        implicitHeight: 34
+        implicitWidth: Math.max(54, contentItem.implicitWidth + 22)
+        leftPadding: 11
+        rightPadding: 11
         focusPolicy: Qt.StrongFocus
-        font.pixelSize: 14
-        font.weight: Font.DemiBold
+        hoverEnabled: true
 
         contentItem: Text {
             text: action.text
+            color: !action.enabled ? "#737373" : action.checked ? "#141414" : action.hovered ? "white" : "#bcbcbc"
             font: action.font
-            textFormat: Text.PlainText
-            color: action.enabled ? (action.primary ? "white" : window.ink) : "#58665f"
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
-
         background: Rectangle {
-            radius: 6
-            color: {
-                if (!action.enabled)
-                    return "#e3e8e4"
-                if (action.primary)
-                    return action.down ? "#0c422e" : action.hovered ? "#12573e" : window.accent
-                return action.down ? "#dce5df" : action.hovered ? "#edf2ef" : "white"
-            }
-            border.color: action.visualFocus ? "#205ead" : action.primary && action.enabled ? color : window.borderColor
-            border.width: action.visualFocus ? 3 : 1
+            radius: 7
+            color: action.checked ? "#e5e5e5" : action.down ? "#383838" : action.hovered ? "#242424" : "transparent"
+            border.color: "white"
+            border.width: action.visualFocus ? 2 : 0
         }
     }
 
@@ -67,366 +84,297 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Open]
-        enabled: !scanner.busy && !fileDialog.visible
+        enabled: window.canOpen
         onActivated: fileDialog.open()
     }
-
+    Shortcut {
+        sequences: [StandardKey.Paste]
+        enabled: window.canOpen
+        onActivated: window.pasteFile()
+    }
+    Shortcut {
+        sequence: "F11"
+        enabled: !fileDialog.visible && !about.visible
+        onActivated: window.toggleFullScreen()
+    }
     Shortcut {
         sequence: "Escape"
-        enabled: scanner.busy
-        onActivated: scanner.cancel()
+        enabled: !fileDialog.visible && !about.visible && (scanner.busy || window.visibility === Window.FullScreen)
+        onActivated: {
+            if (scanner.busy)
+                scanner.cancel()
+            else
+                window.toggleFullScreen()
+        }
     }
 
-    ScrollView {
-        id: scroll
+    Item {
+        id: surface
+        anchors.centerIn: parent
+        width: Math.min(546, parent.width - (window.compact ? 32 : 52))
+        height: Math.min(544, parent.height - (window.compact ? 16 : 44))
+
+        Column {
+            id: brandStack
+            anchors.top: parent.top
+            width: parent.width
+            spacing: window.compact ? 4 : 7
+
+            ClamLogo {
+                objectName: "brandLogo"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 144
+                height: width
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "File Inspector"
+                color: "#f4f4f4"
+                font.pixelSize: window.compact ? 20 : 28
+                font.weight: Font.DemiBold
+                font.letterSpacing: -0.8
+            }
+        }
+
+        Item {
+            anchors.top: brandStack.bottom
+            anchors.bottom: inputFeedback.top
+            width: parent.width
+            visible: !window.hasPanel
+
+            Column {
+                anchors.centerIn: parent
+                width: parent.width
+                spacing: 5
+
+                Item {
+                    id: openingScanSlot
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, 216)
+                    height: window.compact ? 44 : 48
+                }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 5
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Перетащите файл сюда"
+                        font.pixelSize: 12
+                        color: "#aaaaaa"
+                    }
+                    TextButton {
+                        id: pasteButton
+                        objectName: "pasteButton"
+                        enabled: window.canOpen
+                        text: "Вставить  Ctrl+V"
+                        font.pixelSize: 12
+                        font.family: window.mono
+                        leftPadding: 6
+                        rightPadding: 6
+                        implicitWidth: contentItem.implicitWidth + 12
+                        Accessible.name: "Вставить файл или путь из буфера обмена"
+                        onClicked: window.pasteFile()
+                    }
+                }
+            }
+        }
+
+        ScanDetails {
+            anchors.top: brandStack.bottom
+            anchors.topMargin: window.compact ? 4 : 12
+            anchors.bottom: inputFeedback.top
+            anchors.bottomMargin: window.compact ? 5 : 14
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: window.hasPanel
+            fullMode: window.fullMode
+        }
+
+        Text {
+            id: inputFeedback
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: footer.top
+            height: text.length ? implicitHeight + 4 : 0
+            text: window.inputMessage
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: 12
+            color: "#eeeeee"
+            wrapMode: Text.WordWrap
+        }
+
+        Item {
+            id: footer
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: window.compact ? 44 : 52
+
+            TextButton {
+                id: aboutButton
+                objectName: "aboutButton"
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: "About"
+                font.family: window.mono
+                font.pixelSize: 14
+                Accessible.name: "О приложении"
+                onClicked: about.open()
+            }
+
+            Item {
+                id: footerScanSlot
+                anchors.centerIn: parent
+                width: window.compact ? 96 : 128
+                height: window.compact ? 38 : 42
+            }
+
+            TextButton {
+                id: fullButton
+                objectName: "fullButton"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Full"
+                checkable: true
+                font.family: window.mono
+                font.pixelSize: 14
+                Accessible.name: "Расширенный режим Full"
+                Accessible.description: "Показать терминал ClamAV над результатом проверки"
+                ToolTip.visible: hovered && !down
+                ToolTip.delay: 650
+                ToolTip.text: checked ? "Скрыть терминал ClamAV" : "Показать терминал ClamAV"
+            }
+        }
+
+        Basic.Button {
+            id: scanButton
+            objectName: "chooseFileButton"
+            parent: window.hasPanel ? footerScanSlot : openingScanSlot
+            anchors.fill: parent
+            enabled: window.canOpen
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            Accessible.name: "Выбрать файл для проверки"
+            Accessible.description: "Выбрать файл, перетащить его или вставить через Ctrl+V"
+            onClicked: fileDialog.open()
+
+            contentItem: Item {
+                Row {
+                    anchors.centerIn: parent
+                    spacing: window.hasPanel ? 7 : 11
+                    Canvas {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: window.hasPanel ? 16 : 20
+                        height: width
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.scale(width / 20, height / 20)
+                            ctx.strokeStyle = "#151515"
+                            ctx.lineWidth = 1.5
+                            ctx.beginPath()
+                            ctx.moveTo(2,7); ctx.lineTo(2,2); ctx.lineTo(7,2)
+                            ctx.moveTo(13,2); ctx.lineTo(18,2); ctx.lineTo(18,7)
+                            ctx.moveTo(18,13); ctx.lineTo(18,18); ctx.lineTo(13,18)
+                            ctx.moveTo(7,18); ctx.lineTo(2,18); ctx.lineTo(2,13)
+                            ctx.moveTo(3,10); ctx.lineTo(17,10)
+                            ctx.stroke()
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: drop.containsDrag && !window.hasPanel ? "Отпустите файл" : "Scan"
+                        color: "#151515"
+                        font.pixelSize: window.hasPanel ? 15 : 19
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+            background: Rectangle {
+                radius: 9
+                color: !scanButton.enabled ? "#777777" : scanButton.down ? "#c4c4c4"
+                       : scanButton.hovered || drop.containsDrag ? "#ffffff" : "#e6e6e6"
+                border.color: "#777777"
+                border.width: scanButton.visualFocus ? 3 : 0
+            }
+        }
+    }
+
+    DropArea {
+        id: drop
         anchors.fill: parent
-        leftPadding: width < 550 ? 20 : 36
-        rightPadding: leftPadding
-        topPadding: 28
-        bottomPadding: 24
-        contentWidth: availableWidth
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        clip: true
-
-        ColumnLayout {
-            width: scroll.availableWidth
-            spacing: 16
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Проверка файла"
-                    font.pixelSize: 30
-                    font.weight: Font.DemiBold
-                    color: window.ink
-                    wrapMode: Text.WordWrap
-                }
-
-                ActionButton {
-                    id: proToggle
-                    objectName: "proToggle"
-                    text: "Pro"
-                    checkable: true
-                    primary: checked
-                    Accessible.name: "Режим Pro"
-                    Accessible.description: "Показать терминал ClamAV"
-                    ToolTip.visible: hovered
-                    ToolTip.text: checked ? "Скрыть терминал ClamAV" : "Показать терминал ClamAV"
-                }
+        enabled: window.canOpen
+        onEntered: function(drag) {
+            if (!drag.hasUrls || drag.urls.length !== 1 || !drag.urls[0].toString().startsWith("file:")) {
+                window.inputMessage = "Перетащите один локальный файл."
+                drag.accepted = false
+            } else {
+                window.inputMessage = ""
             }
+        }
+        onDropped: function(event) {
+            if (event.hasUrls && event.urls.length === 1) {
+                event.acceptProposedAction()
+                scanner.scanFile(event.urls[0])
+            }
+        }
+    }
 
-            Rectangle {
+    Basic.Popup {
+        id: about
+        objectName: "aboutDialog"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(window.width - 44, 384)
+        padding: 21
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: "#aa000000" }
+        background: Rectangle { color: "#181818"; border.color: "#858585"; radius: 4 }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
                 Layout.fillWidth: true
-                implicitHeight: selection.implicitHeight + 40
-                radius: 10
+                text: "О File Inspector"
                 color: "white"
-                border.color: window.borderColor
-
-                ColumnLayout {
-                    id: selection
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 20
-                    spacing: 10
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Файл для проверки"
-                        font.pixelSize: 16
-                        font.weight: Font.DemiBold
-                        color: window.ink
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: scanner.filePath || "Выберите файл на компьютере. Проверка начнётся автоматически."
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
-                        font.pixelSize: 14
-                        color: window.muted
-                    }
-
-                    Flow {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 3
-                        spacing: 8
-                        Layout.preferredHeight: childrenRect.height
-
-                        ActionButton {
-                            objectName: "chooseFileButton"
-                            text: "Выбрать файл"
-                            primary: true
-                            enabled: !scanner.busy
-                            onClicked: fileDialog.open()
-                        }
-
-                        ActionButton {
-                            visible: scanner.busy || scanner.filePath.length > 0
-                            text: scanner.busy ? "Отменить" : "Проверить ещё раз"
-                            onClicked: {
-                                if (scanner.busy)
-                                    scanner.cancel()
-                                else
-                                    scanner.rescan()
-                            }
-                        }
-                    }
-                }
+                font.weight: Font.DemiBold
+                font.pixelSize: 22
             }
-
-            Rectangle {
+            Text {
                 Layout.fillWidth: true
-                visible: scanner.busy || scanner.verdict.length > 0 || scanner.phase === "error" || scanner.phase === "finished"
-                implicitHeight: result.implicitHeight + 36
-                radius: 10
-                color: "white"
-                border.color: window.borderColor
-
-                ColumnLayout {
-                    id: result
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 18
-                    spacing: 6
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        Basic.BusyIndicator {
-                            running: scanner.busy
-                            visible: running
-                            implicitWidth: 26
-                            implicitHeight: 26
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: scanner.phase === "waiting" ? "Ожидание базы ClamAV"
-                                    : scanner.busy ? "Идёт проверка" : "Результат проверки"
-                            font.pixelSize: 16
-                            font.weight: Font.DemiBold
-                            color: window.ink
-                            wrapMode: Text.WordWrap
-                        }
-                    }
-
-                    Text {
-                        objectName: "verdictLabel"
-                        Layout.fillWidth: true
-                        visible: text.length > 0
-                        text: scanner.verdict
-                        textFormat: Text.PlainText
-                        font.pixelSize: 17
-                        font.weight: Font.DemiBold
-                        color: {
-                            switch (scanner.resultKind) {
-                            case "clean": return window.accent
-                            case "detection": return "#a51f33"
-                            case "partial": return "#80500b"
-                            case "error": return "#803849"
-                            default: return window.ink
-                            }
-                        }
-                        wrapMode: Text.Wrap
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: text.length > 0
-                        text: scanner.details
-                        textFormat: Text.PlainText
-                        font.pixelSize: 14
-                        color: window.muted
-                        wrapMode: Text.Wrap
-                    }
-
-                    ActionButton {
-                        id: logToggle
-                        objectName: "logToggle"
-                        visible: !proToggle.checked && scanner.technicalLog.length > 0
-                        text: checked ? "Скрыть вывод ClamAV" : "Вывод ClamAV"
-                        checkable: true
-                        onVisibleChanged: if (!visible) checked = false
-                    }
-
-                    ScrollView {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(196, logText.contentHeight + 20)
-                        visible: logToggle.visible && logToggle.checked
-                        clip: true
-                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-                        Basic.TextArea {
-                            id: logText
-                            objectName: "technicalLogText"
-                            text: scanner.technicalLog
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.WrapAnywhere
-                            readOnly: true
-                            selectByMouse: true
-                            font.pixelSize: 13
-                            color: window.ink
-                            background: Rectangle {
-                                radius: 5
-                                color: "#f4f6f5"
-                                border.color: window.borderColor
-                            }
-                        }
-                    }
-                }
+                text: "Приложение проверяет выбранный файл на компьютере с помощью ClamAV."
+                color: "#cccccc"
+                font.pixelSize: 14
+                wrapMode: Text.WordWrap
             }
-
-            Rectangle {
-                id: terminalPanel
-                objectName: "proTerminal"
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#474747" }
+            Text {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(154, Math.min(260, window.height * 0.38))
-                visible: proToggle.checked
-                radius: 8
-                color: "#16231e"
-                border.color: terminalOutput.activeFocus ? "#6ed3ae" : "#263e33"
-                border.width: terminalOutput.activeFocus ? 2 : 1
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 9
-
-                    Text {
-                        text: "Терминал ClamAV"
-                        color: "#e9f4ed"
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                    }
-
-                    Flickable {
-                        id: terminalViewport
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        flickableDirection: Flickable.VerticalFlick
-                        boundsBehavior: Flickable.StopAtBounds
-                        contentWidth: width
-                        contentHeight: Math.max(height, terminalOutput.contentHeight)
-                        property real previousEnd: 0
-
-                        function updateEnd() {
-                            const wasAtEnd = contentY >= previousEnd - 2
-                            const end = Math.max(0, contentHeight - height)
-                            previousEnd = end
-                            if (wasAtEnd || contentY > end)
-                                contentY = end
-                        }
-
-                        onContentHeightChanged: updateEnd()
-                        onHeightChanged: updateEnd()
-
-                        TextEdit {
-                            id: terminalOutput
-                            objectName: "terminalOutput"
-                            width: Math.max(0, terminalViewport.width - 14)
-                            height: Math.max(terminalViewport.height, contentHeight)
-                            font.family: Qt.platform.os === "windows" ? "Consolas" : "monospace"
-                            font.pixelSize: 13
-                            color: "#e1eee6"
-                            selectionColor: "#40755e"
-                            selectedTextColor: "white"
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.WrapAnywhere
-                            readOnly: true
-                            selectByMouse: true
-                            persistentSelection: true
-                            activeFocusOnTab: true
-                            Accessible.name: "Журнал команд и вывода ClamAV"
-
-                            function syncText() {
-                                const next = scanner.terminalText
-                                const previous = text
-                                if (next === previous)
-                                    return
-                                // Appending leaves an existing selection available to copy.
-                                if (previous.length > 0 && next.startsWith(previous))
-                                    insert(length, next.slice(previous.length))
-                                else
-                                    text = next
-                            }
-
-                            Keys.onPressed: function(event) {
-                                if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
-                                    const step = event.key === Qt.Key_PageUp ? -1 : 1
-                                    const end = Math.max(0, terminalViewport.contentHeight - terminalViewport.height)
-                                    terminalViewport.contentY = Math.max(0, Math.min(end,
-                                        terminalViewport.contentY + step * terminalViewport.height))
-                                    event.accepted = true
-                                }
-                            }
-
-                            Component.onCompleted: syncText()
-                            Connections {
-                                target: scanner
-                                function onTerminalChanged() { terminalOutput.syncText() }
-                            }
-                        }
-
-                        Text {
-                            width: terminalOutput.width
-                            visible: terminalOutput.length === 0
-                            text: "После выбора файла здесь появятся команда и вывод ClamAV."
-                            wrapMode: Text.WordWrap
-                            color: "#abc1b3"
-                            font.family: terminalOutput.font.family
-                            font.pixelSize: terminalOutput.font.pixelSize
-                        }
-
-                        ScrollBar.vertical: Basic.ScrollBar {
-                            contentItem: Rectangle {
-                                implicitWidth: 6
-                                radius: 3
-                                color: "#87a493"
-                            }
-                        }
-                    }
-                }
+                text: database.status
+                color: "#cccccc"
+                textFormat: Text.PlainText
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
             }
-
-            ColumnLayout {
+            Text {
                 Layout.fillWidth: true
-                Layout.topMargin: 2
-                spacing: 6
-
-                Text {
-                    objectName: "databaseStatusLabel"
-                    Layout.fillWidth: true
-                    text: database.status
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    font.pixelSize: 14
-                    color: window.ink
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-
-                ActionButton {
-                    objectName: "retryUpdateButton"
-                    visible: database.canRetry && !database.updating
-                    text: "Повторить обновление"
-                    onClicked: database.retry()
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: scanner.enginePath ? "Сканер ClamAV · " + scanner.enginePath : "Сканер ClamAV не найден"
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
-                    font.pixelSize: 12
-                    color: window.muted
-                }
+                text: scanner.enginePath || "Сканер ClamAV не найден"
+                color: "#aaaaaa"
+                font.family: window.mono
+                font.pixelSize: 12
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
+            TextButton {
+                visible: database.canRetry && !database.updating
+                text: "Обновить базу"
+                onClicked: database.retry()
+            }
+            TextButton {
+                Layout.alignment: Qt.AlignRight
+                text: "Закрыть"
+                onClicked: about.close()
             }
         }
     }
